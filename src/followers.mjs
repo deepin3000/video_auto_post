@@ -23,14 +23,26 @@ export const followerCollectors = {
     return n != null && { total: n, history: [] };
   },
   async kuaishou() {
-    // 创作者中心：先试站内接口，读不到再退回页面上的「粉丝」文字
+    // 创作者中心首页(重定向到 /profile)：顶部有 <div class="user-cnt__item">131<span>粉丝</span></div>
+    // 旧版先试的 /rest/cp/... 接口已全部 404（2026-11 改版），body.innerText 里第一个「粉丝」是菜单「粉丝分析」，
+    // 都在 shadow/懒加载区的数字也不进 innerText——所以改为直接按 DOM 找「粉丝」叶子元素的父节点读数字。
     const raw = await withTab('https://cp.kuaishou.com/', async (t) => {
-      await sleep(3500);
-      const api = await evaluate(t, `(async()=>{for(const u of ['/rest/cp/account/user/info','/rest/cp/user/info','/rest/cp/account/info']){try{const r=await fetch(u,{credentials:'include'});if(!r.ok)continue;const x=await r.json(),d=x.data||x.result||x;const n=d.fanCount??d.fansCount??d.followerCount??d.fans??(d.user&&d.user.fanCount);if(n!=null)return n}catch(e){}}return null})()`).catch(() => null);
-      if (api != null) return api;
-      for (let i = 0; i < 6; i++) { const s = await evaluate(t, `(document.body.innerText.match(/([\\d,.]+\\s*[万亿wKk]?)\\s*(?:粉丝|关注者)/)||[])[1]||''`).catch(() => ''); if (s) return s; await sleep(2000); }
+      for (let i = 0; i < 8; i++) {
+        const s = await evaluate(t, `(()=>{
+          // 主路径：语义化 class 容器里的「131粉丝」
+          const items=[...document.querySelectorAll('.user-cnt__item,[class*=user-cnt__item]')];
+          for(const el of items){const txt=(el.textContent||'').trim();
+            const m=txt.match(/^([\\d,.]+\\s*[万亿wKk]?)粉丝$/i); if(m)return m[1];}
+          // 兜底：文本恰为「粉丝」的叶子元素，取父节点文本
+          const leaf=[...document.querySelectorAll('body *')].find(e=>!e.children.length&&(e.textContent||'').trim()==='粉丝');
+          if(leaf&&leaf.parentElement){const m=(leaf.parentElement.textContent||'').trim().match(/^([\\d,.]+\\s*[万亿wKk]?)粉丝$/i);if(m)return m[1];}
+          return '';
+        })()`).catch(() => '');
+        if (s) return s;
+        await sleep(2000);
+      }
       return null;
-    }, { wait: 8000 });
+    }, { wait: 12000 });
     const total = num(raw); return total != null && { total, history: [] };
   },
   async xhs() {

@@ -1,7 +1,12 @@
 // 通过插件的开发桥（tools/bridge-server.mjs + 面板页）指挥 Chrome
 import { spawn, execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import path from 'node:path';
 import { config } from './feishu.mjs';
 export const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+// 本地加载的扩展 ID = sha256(插件目录绝对路径) 前 16 字节映射到 a-p；与 hub.mjs 的 extId() 保持一致。
+// config 里没写 extensionId 时靠它兜底，否则 sidepanel URL 会拼成 chrome-extension://undefined/...
+const extensionId = () => config.extensionId || [...crypto.createHash('sha256').update(path.resolve(config.pluginDir)).digest('hex').slice(0, 32)].map(c => String.fromCharCode(97 + parseInt(c, 16))).join('');
 
 export async function call(cmd, timeout = 30000) {
   const r = await fetch(`${config.bridge}/cmd`, { method: 'POST', body: JSON.stringify(cmd), signal: AbortSignal.timeout(timeout) });
@@ -26,7 +31,7 @@ export async function ensureBridge() {
     await sleep(1500);
   }
   if (await ping()) return;
-  execFileSync('open', ['-g', '-a', 'Google Chrome', `chrome-extension://${config.extensionId}/sidepanel.html`]);
+  execFileSync('open', ['-g', '-a', 'Google Chrome', `chrome-extension://${extensionId()}/sidepanel.html`]);
   for (let i = 0; i < 10; i++) { await sleep(2000); if (await ping()) return; }
   throw new Error('插件面板没有响应：Chrome 可能有弹窗卡住，或插件没加载');
 }

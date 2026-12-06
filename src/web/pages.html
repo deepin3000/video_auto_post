@@ -32,16 +32,19 @@ const samplesOf = (e) => PL.map(p => ({ name: PN[p], pts: O.samples.filter(s => 
 let after = () => {};
 
 function vTraffic() {
-  const eps = O.episodes.filter(e => e.views > 1); if (!eps.length) return `<div class="h1">流量</div><p class="lead">还没采到流量。</p>${abtn({ type: 'metrics' }, '现在采一次', 'pri')}`;
-  const all = sum(eps, 'views'), it = sum(eps, 'inter'), byP = PL.map(p => ({ p, v: eps.reduce((s, e) => s + ((M(e, p) || {}).views || 0), 0) })).sort((a, b) => b.v - a.v);
-  const e = eps.find(x => x.id === pick) || eps[0], rows = PL.map(p => ({ p, m: M(e, p), t: e.tasks.find(t => t.platform === p) })).filter(r => r.m), mx = Math.max(...rows.map(r => r.m.views || 0), 1);
+  // 表格列出所有已登记的期（包括还没发、还没流量的），但累计/平均只按「采到数据的期」算，避免被 0 拉低
+  const eps = O.episodes, withData = eps.filter(e => e.views > 1);
+  if (!withData.length) return `<div class="h1">流量</div><p class="lead">还没采到流量。</p>${abtn({ type: 'metrics' }, '现在采一次', 'pri')}`;
+  const all = sum(withData, 'views'), it = sum(withData, 'inter'), byP = PL.map(p => ({ p, v: withData.reduce((s, e) => s + ((M(e, p) || {}).views || 0), 0) })).sort((a, b) => b.v - a.v);
+  const e = eps.find(x => x.id === pick) || withData[0] || eps[0], rows = PL.map(p => ({ p, m: M(e, p), t: e.tasks.find(t => t.platform === p) })).filter(r => r.m), mx = Math.max(...rows.map(r => r.m.views || 0), 1);
   after = () => { const el = $('#c-line'); if (el) drawLines(el, samplesOf(e)); };
-  return `<div class="h1">流量</div><p class="lead">每一期在每个平台的播放和互动。每天上午采一次；新发的一期头三天每 6 小时采一次。</p>
-  <div class="grid g4">${tile('累计播放', fmt(all), `${eps.length} 期合计`)}${tile('累计互动', fmt(it), `互动率 ${pct(it, all, 1)}`)}${tile('平均每期播放', fmt(all / eps.length))}${tile('播放最多的平台', PN[byP[0].p], `${fmt(byP[0].v)}，占 ${pct(byP[0].v, all)}`)}</div>
+  return `<div class="h1">流量</div><p class="lead">每一期在每个平台的播放和互动。每天上午采一次；新发的一期头三天每 6 小时采一次。想立刻看最新数据，可以手动刷新。</p>
+  <div class="btns" style="margin:12px 0 18px">${abtn({ type: 'refresh' }, '手动刷新（流量 + 粉丝）', 'pri')}</div>
+  <div class="grid g4">${tile('累计播放', fmt(all), `${withData.length} 期有数据 · 共登记 ${eps.length} 期`)}${tile('累计互动', fmt(it), `互动率 ${pct(it, all, 1)}`)}${tile('平均每期播放', fmt(all / withData.length), `按 ${withData.length} 期有数据的算`)}${tile('播放最多的平台', PN[byP[0].p], `${fmt(byP[0].v)}，占 ${pct(byP[0].v, all)}`)}</div>
   ${sec('每期 × 平台', '格子里是播放数，细条是这一期里的占比')}
   <div class="panel"><div class="tw"><table><thead><tr><th>期</th>${PL.map(p => `<th class="n">${logo(p)}${PN[p]}</th>`).join('')}<th class="n">合计</th><th class="n">互动率</th></tr></thead><tbody>
-    ${eps.map(x => { const m2 = Math.max(...PL.map(p => (M(x, p) || {}).views || 0), 1); return `<tr><td><a href="#/ep/${encodeURIComponent(x.id)}" title="${esc(x.name)}">${epc(x)}</a></td>${PL.map(p => { const m = M(x, p); return `<td class="n">${m ? fmt(m.views) : '–'}<span class="cellbar"><i style="width:${m ? (m.views / m2 * 100).toFixed(0) : 0}%"></i></span></td>`; }).join('')}<td class="n"><b>${fmt(x.views)}</b></td><td class="n">${pct(x.inter, x.views, 1)}</td></tr>`; }).join('')}</tbody></table></div></div>
-  ${sec(`${esc(e.nick)} · 各平台明细`, eps.length > 1 ? eps.map(x => `<a href="#/traffic" data-pick="${esc(x.id)}" style="margin-left:12px;${x.id === e.id ? 'color:var(--accent);font-weight:600' : ''}" title="${esc(x.name)}">${esc(x.nick)}</a>`).join('') : '')}
+    ${eps.map(x => { const m2 = Math.max(...PL.map(p => (M(x, p) || {}).views || 0), 1); return `<tr><td><a href="#/ep/${encodeURIComponent(x.id)}" title="${esc(x.name)}">${epc(x)}</a></td>${PL.map(p => { const m = M(x, p); return `<td class="n">${m ? fmt(m.views) : '–'}<span class="cellbar"><i style="width:${m ? (m.views / m2 * 100).toFixed(0) : 0}%"></i></span></td>`; }).join('')}<td class="n"><b>${x.views > 1 ? fmt(x.views) : '–'}</b></td><td class="n">${x.views > 1 ? pct(x.inter, x.views, 1) : '–'}</td></tr>`; }).join('')}</tbody></table></div></div>
+  ${sec(`${esc(e.nick)} · 各平台明细${e.views > 1 ? '' : '（这一期还没采到流量）'}`, eps.length > 1 ? eps.map(x => `<a href="#/traffic" data-pick="${esc(x.id)}" style="margin-left:12px;${x.id === e.id ? 'color:var(--accent);font-weight:600' : ''}" title="${esc(x.name)}">${esc(x.nick)}</a>`).join('') : '')}
   <div class="panel"><div class="tw"><table><thead><tr><th>平台</th><th class="n">播放</th><th class="n">赞</th><th class="n">评论</th><th class="n">收藏</th><th class="n">转发</th><th class="n">互动率</th><th class="n">收藏率</th><th></th></tr></thead><tbody>
     ${rows.sort((a, b) => b.m.views - a.m.views).map(r => { const u = safeUrl(r.t && r.t.url); return `<tr><td>${logo(r.p)}${PN[r.p]}</td><td class="n"><b>${fmt(r.m.views)}</b><span class="cellbar"><i style="width:${(r.m.views / mx * 100).toFixed(0)}%"></i></span></td><td class="n">${fmt(r.m.likes)}</td><td class="n">${fmt(r.m.comments)}</td><td class="n">${fmt(r.m.favorites)}</td><td class="n">${fmt(r.m.shares)}</td><td class="n">${r.m.views ? pct(inter(r.m), r.m.views, 1) : '–'}</td><td class="n">${r.m.views && r.m.favorites != null ? pct(r.m.favorites, r.m.views, 1) : '–'}</td><td class="n">${u ? `<a href="${u}" target="_blank" rel="noopener">打开 ↗</a>` : ''}</td></tr>`; }).join('')}</tbody></table></div></div>
   ${sec(`${esc(e.nick)} · 播放走势`, '每次采样一个点')}<div class="panel"><div class="chartbox" id="c-line"></div></div>
@@ -56,7 +59,6 @@ function vConvert() {
   <div class="panel" style="padding:18px 20px;line-height:1.8;font-size:14px;color:var(--t2)">
     <p style="margin:0 0 10px">有课程站、会员站或者自己的产品，就能在这里看到：哪一期、哪个平台带来了注册和付费，每期一条「播放 → 注册 → 会员 → 收入」的漏斗。</p>
     <p style="margin:0">接入方法：在 <code>config.json</code> 里配 <code>site</code>，站点提供两个只读接口，格式见 <code>src/site.mjs</code> 顶部注释；想按期看转化，站点还要记下访客第一次带来的 <code>utm_campaign</code>。</p>
-    ${O.learn ? `<p style="margin:12px 0 0">作者自己的站点怎么接、每期转化怎么看，会在会员直播课里完整讲一遍：<a href="${esc(O.learn)}" target="_blank" rel="noopener" style="color:var(--accent);font-weight:600">去知识站看看 ›</a></p>` : ''}
   </div>`;
   const d = O.site.days, ch = O.site.channels;
   if (!d.length) return `<div class="h1">转化</div><p class="lead">还没同步${esc(PN.zsz)}数据。</p>${abtn({ type: 'board' }, '现在同步', 'pri')}`;
@@ -142,12 +144,34 @@ async function load() {
   catch (e) { if (!O) $('#app').innerHTML = `<div class="empty" style="height:60vh">连不上灵犀服务（${esc(e.message)}）</div>`; }
 }
 function poll() { clearInterval(timer); timer = setInterval(async () => { await load(); if (!busy()) { clearInterval(timer); timer = null; } }, 4000); }
+async function waitIdle(max = 180) {
+  for (let i = 0; i < max; i++) {
+    try { const ov = await api('/api/overview'); if (!ov.actions.some(x => !x.done)) return ov; } catch {}
+    await new Promise(r => setTimeout(r, 1000));
+  }
+  return null;
+}
+const postAction = async (payload) => {
+  const r = await fetch('/api/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+  const j = await r.json().catch(() => ({}));
+  return { ok: r.ok, error: j.error || '' };
+};
 document.addEventListener('click', async (e) => {
   const pk = e.target.closest('[data-pick]'); if (pk) { e.preventDefault(); pick = pk.dataset.pick; render(); return; }
   const b = e.target.closest('[data-act]'); if (!b) return; const a = JSON.parse(b.dataset.act);
   if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
-  const r = await fetch('/api/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(a) }), j = await r.json().catch(() => ({}));
-  toast(r.ok ? '已开始，跑完会自动刷新' : (j.error || '没成功')); if (r.ok) { await load(); poll(); }
+  if (a.type === 'refresh') {
+    let r = await postAction({ type: 'metrics' });
+    if (!r.ok) return toast(r.error || '流量采集没启动');
+    toast('已开始手动刷新：先采流量…'); await load();
+    const done = await waitIdle(); if (!done) return toast('流量采集还没结束，请到系统页看进度');
+    const m = done.actions[done.actions.length - 1];
+    r = await postAction({ type: 'followers' });
+    if (!r.ok) return toast(r.error || '粉丝采集没启动');
+    toast(m && m.ok === false ? '流量采集有报错，正在采粉丝…' : '流量采完，正在采粉丝…'); await load(); poll(); return;
+  }
+  const r = await postAction(a);
+  toast(r.ok ? '已开始，跑完会自动刷新' : (r.error || '没成功')); if (r.ok) { await load(); poll(); }
 });
 addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
 addEventListener('resize', () => after());

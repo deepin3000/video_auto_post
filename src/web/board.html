@@ -41,6 +41,7 @@ const M = (e, p) => (task(e, p) || {}).m || null;
 
 // —— 粉丝 ——
 const latest = (p) => { const d = Object.keys(F[p] || {}).sort(); return d.length ? F[p][d[d.length - 1]] : null; };
+const fanDays = (p) => Object.keys(F[p] || {}).length;   // 已记录天数（用于新平台提示攒数据进度）
 const gainN = (p, n) => { const t = dayStr(new Date()), b = dayStr(new Date(Date.now() - n * 864e5)); return F[p] && F[p][t] != null && F[p][b] != null ? F[p][t] - F[p][b] : null; };
 const netOn = (p, d) => { const prev = dayStr(new Date(new Date(d + 'T12:00').getTime() - 864e5)); return F[p] && F[p][d] != null && F[p][prev] != null ? F[p][d] - F[p][prev] : null; };
 const gp = (label, v) => v == null ? '' : `<span class="gpill">${label}<b class="${v < 0 ? 'neg' : ''}">${sgn(v)}</b></span>`;
@@ -71,10 +72,13 @@ function drawFans(el, days, marks) {
   el.innerHTML = s + '</svg>';
 }
 function sparkLine(p) {
-  const d = daysBack(30).filter(x => F[p] && F[p][x] != null); if (d.length < 3) return '';
-  const v = d.map(x => F[p][x]), lo = Math.min(...v), hi = Math.max(...v), W = 200, H = 40, X = (i) => i / (d.length - 1) * W, Y = (y) => H - 3 - (hi === lo ? .5 : (y - lo) / (hi - lo)) * (H - 8);
+  const d = daysBack(30).filter(x => F[p] && F[p][x] != null); if (!d.length) return '';
+  const v = d.map(x => F[p][x]), lo = Math.min(...v), hi = Math.max(...v), W = 200, H = 40, X = (i) => d.length === 1 ? W * .5 : i / (d.length - 1) * W, Y = (y) => H - 3 - (hi === lo ? .5 : (y - lo) / (hi - lo)) * (H - 8);
   const pts = v.map((y, i) => `${X(i).toFixed(1)},${Y(y).toFixed(1)}`).join(' ');
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" data-tip="${PN[p]} 近 ${d.length} 天\n${fmt(v[0])} → ${fmt(v[v.length - 1])}"><defs><linearGradient id="sl-${p}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--p-${p})" stop-opacity=".22"/><stop offset="1" stop-color="var(--p-${p})" stop-opacity="0"/></linearGradient></defs>
+  const tip = `${PN[p]} 近 ${d.length} 天\n${fmt(v[0])} → ${fmt(v[v.length - 1])}`;
+  // 数据点不足 3 个：画基线 + 已采集的圆点，让「已开始记录」可见（不编造历史）
+  if (d.length < 3) return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" data-tip="${tip}"><line x1="0" y1="${H - 3}" x2="${W}" y2="${H - 3}" stroke="var(--p-${p})" stroke-opacity=".18" stroke-width="1" vector-effect="non-scaling-stroke"/>${v.map((y, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(y).toFixed(1)}" r="3" fill="var(--p-${p})"/>`).join('')}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" data-tip="${tip}"><defs><linearGradient id="sl-${p}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--p-${p})" stop-opacity=".22"/><stop offset="1" stop-color="var(--p-${p})" stop-opacity="0"/></linearGradient></defs>
     <polygon points="0,${H} ${pts} ${W},${H}" fill="url(#sl-${p})"/><polyline points="${pts}" fill="none" stroke="var(--p-${p})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
@@ -141,10 +145,11 @@ document.addEventListener('click', (e) => { const b = e.target.closest && e.targ
 function render() {
   const eps = O.episodes, days = O.site.days, h = O.health, now = Date.now();
   F = {}; for (const r of O.followers) (F[r.platform] ||= {})[r.day] = r.total;
-  // 大卡轮播：没全部发完的期 + 48 小时内刚发的期，按发布时间排；默认停在「最近刚发的」，没有就停在「最快要发的」
+  // 大卡轮播：没全部发完的期 + 有播放数据的期（已全部发布的老期也要能切出来对比）+ 48 小时内刚发的期，按发布时间排
+  // 默认停在「最近刚发的」，没有就停在「最快要发的」
   const at = (e) => e.schedule ? Date.parse(e.schedule) : Date.parse(e.createdAt);
   const open = (e) => e.tasks.some(t => t.state !== 'published' && t.state !== 'skipped');
-  SL = eps.filter(e => open(e) || (at(e) <= now && now - at(e) < 48 * 3600e3)).sort((a, b) => at(a) - at(b));
+  SL = eps.filter(e => open(e) || e.views > 1 || (at(e) <= now && now - at(e) < 48 * 3600e3)).sort((a, b) => at(a) - at(b));
   if (!SL.length && eps[0]) SL = [eps[0]];
   if (HI == null || !SL[HI] || SL[HI].id !== HID) { const live = SL.filter(e => at(e) <= now); HI = live.length ? SL.indexOf(live[live.length - 1]) : 0; }
   const cur = SL[HI] || eps[0], ref = eps.find(e => e.views > 50) || null;
@@ -163,13 +168,13 @@ function render() {
     const tot = latest(p), a = gainN(p, 1), b = gainN(p, 7), tc = task(cur, p), mc = M(cur, p), mr = M(prev || ref, p), on = tc && tc.state === 'published';
     const sp = sparkLine(p);
     return `<div class="panel pc" style="--c:var(--p-${p})"><div class="nm">${logo(p)}${PN[p]}<small>${FAN_WORD[p] || '粉丝'}</small></div>
-      <div class="val">${kfmt(tot)}</div><div class="gl">${gp('今日', a)}${gp('7 天', b)}${a == null && b == null ? '<span class="gpill">今天开始记录</span>' : ''}</div>
+      <div class="val">${kfmt(tot)}</div><div class="gl">${gp('今日', a)}${gp('7 天', b)}${a == null && b == null ? `<span class="gpill" title="平台不提供粉丝历史接口，只能从采集当天起逐日累积">${fanDays(p) === 0 ? '等待首次采集' : fanDays(p) === 1 ? '今天开始记录 · 明天出增量' : `已记录 ${fanDays(p)} 天 · ${fanDays(p) < 7 ? `${7 - fanDays(p)} 天后出 7 日` : '再采一次出 7 日'}`}</span>` : ''}</div>
       <div class="sp">${sp}</div>
       <div class="ft"><div><span title="${cur ? esc(cur.name) : ''}">${cur ? esc(cur.nick) : '本期'}</span><b>${on && mc ? fmt(mc.views) : tc ? esc(tc.stateCn) : '–'}</b></div><div>${prev || ref ? `<span title="${esc((prev || ref).name)}">${esc((prev || ref).nick)}</span>` : '上期'}<b>${mr ? fmt(mr.views) : '–'}${mr && mr.views >= 50 ? `<span style="display:block;font-weight:400;font-size:11.5px;color:var(--t3)">互动率 ${pct(inter(mr), mr.views, 1)}</span>` : ''}</b></div></div></div>`;
   };
   const f0 = O.feed[0];
   $('#screen').innerHTML = `
-  <div class="top"><div class="logo">麦<i>田</i></div><div class="tag">内容与粉丝监控</div>
+  <div class="top"><div class="logo">灵<i>犀</i></div><div class="tag">内容与粉丝监控</div>
     <div class="nav"><a class="on" href="/">大屏</a><a href="/p#/traffic">流量</a><a href="/p#/calendar">日历</a><a href="/p#/convert">转化</a><a href="/p#/archive">档案</a><a href="/p#/system">系统</a></div>
     <div class="lights"><span class="light ok">守护进程 运行中</span><span class="light ${h.nas ? 'ok' : 'bad'}">NAS ${h.nas ? '已挂载' : '读不到'}</span><span class="light ${h.chrome ? 'ok' : 'bad'}">专用浏览器 ${h.chrome ? '在线' : '没开'}</span>
       <span class="light ${!loginOk ? 'bad' : checked ? 'ok' : 'warn'}">平台登录 ${!loginOk ? '有掉线' : checked ? '今日已检' : '今天还没检'}</span></div>

@@ -9,3 +9,8 @@ scripts-*.sh
 MAINTENANCE.md
 demo/
 src/*.local.mjs
+.DS_Store
+chrome-profile.bak.*/
+config.json.bak*
+videos/
+

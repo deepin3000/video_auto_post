@@ -204,13 +204,50 @@ async function run() {
   await board({ site: false });
 }
 
-// 取链接、更新状态；写 NAS 的 发布记录.json，回填发布素材 md 头部的「已发布」行
+// 发布记录.json 的状态中文词 → hub 的 state 键（插件写 status，hub 旧版写 state，两种都认）
+const REC_CN2STATE = { '已发布':'published', '已上线':'published', '已定时':'scheduled', '定时':'scheduled', '审核中':'scheduled', '转码中':'scheduled', '已填好':'filled', '待你点发布':'awaiting_user', '异常':'failed', '失败':'failed', '未登录':'not_logged_in', '已停止':'stopped', '跳过':'skipped', '计划中':'planned' };
+const recStateOf = (v) => {
+  const raw = v.status || v.state || '';
+  if (STATE_CN[raw]) return raw;
+  return REC_CN2STATE[raw] || null;
+};
+// 已定案状态：有这些状态的平台不再去平台重复补查（视频号无链接但已发布就靠这个跳过）
+const REC_DONE = new Set(['published', 'scheduled', 'filled', 'awaiting_user']);
+
+// 取链接、更新状态。真相源 = 发布记录.json（插件/人工回填）优先：
+//   先把文件里已有链接的结果灌进数据库，只去平台补查文件里还没有链接的平台，
+//   最后把「文件 ∪ 数据库」合并写回，绝不用数据库旧状态反向覆盖文件里已有的链接。
 async function sync(ep, ids, quiet = false) {
-  const pj = loadProject(ep.dir); await drv.ensure();
+  const pj = loadProject(ep.dir);
   ids = (ids || Object.keys(pj.platforms)).filter(i => pj.platforms[i] && !pj.platforms[i].skip);
   const before = table(ep.id);
-  const r = await drv.links(projectOf(ep, pj), ids);
-  for (const [id, v] of Object.entries(r)) {
+
+  // ① 读 NAS 上的 发布记录.json，作为输入真相源
+  let fileP = {};
+  try { fileP = (JSON.parse(fs.readFileSync(path.join(ep.dir, '发布记录.json'), 'utf8')).platforms) || {}; } catch { /* 文件不存在或坏掉，全走平台补查 */ }
+  for (const [id, v] of Object.entries(fileP)) {
+    if (!ids.includes(id)) continue;
+    const st = recStateOf(v);
+    if (!st) continue;                              // 认不出的状态跳过
+    // 已定案（含视频号这种无链接的已发布）或有链接的，才灌进数据库；planned 不覆盖现有状态
+    const settled = st === 'published' || st === 'scheduled' || st === 'filled' || st === 'awaiting_user';
+    if (!settled && !v.url) continue;
+    // detail 去重：note 若已含状态词就不再拼 status，避免「已发布，已发布」反复触发变更通知
+    const note = v.note || v.detail || '';
+    const raw = v.status || v.state || '';
+    const detail = note && note !== raw ? [raw, note].filter(Boolean).join('，') : (note || raw);
+    if (setTask(ep.id, id, st, detail, { url: v.url || undefined })) log(ep.id, id, '回填', `${st} ${v.url || ''}`);
+  }
+
+  // ② 只对文件里「还没定案」的平台开浏览器补查（全都定案了就完全离线，不启动 Chrome）
+  const todo = ids.filter(id => {
+    const st = recStateOf(fileP[id] || {});
+    return !(fileP[id] && fileP[id].url) && !(st && REC_DONE.has(st));
+  });
+  if (todo.length) {
+    await drv.ensure();
+    const r = await drv.links(projectOf(ep, pj), todo);
+    for (const [id, v] of Object.entries(r)) {
     const state = /定时|审核|转码/.test(v.status || '') ? 'scheduled' : v.url || /已发布|已上线/.test(v.status || '') ? 'published' : null;
     log(ep.id, id, 'links', JSON.stringify(v));
     if (state) setTask(ep.id, id, state, [v.status, v.note].filter(Boolean).join('，'), { url: v.url || undefined });
@@ -223,9 +260,23 @@ async function sync(ep, ids, quiet = false) {
         await notify(`⚠️ ${ep.name}\n${NAMES[id]}平台上记录的定时是 ${new Date(t + 8 * 3600e3).toISOString().slice(0, 16).replace('T', ' ')}，计划是 ${pj.schedule.slice(0, 16).replace('T', ' ')}，请去作品管理改`);
       }
     }
+    }
   }
   const tasks = getTasks(ep.id);
-  try { fs.writeFileSync(path.join(ep.dir, '发布记录.json'), JSON.stringify({ updatedAt: new Date().toISOString(), platforms: Object.fromEntries(tasks.map(t => [t.platform, { name: NAMES[t.platform], state: STATE_CN[t.state] || t.state, url: t.url || '', detail: t.detail || '' }])) }, null, 2) + '\n'); } catch (e) { console.error('发布记录没写进 NAS：' + e.message); }
+  // ③ 合并写回 发布记录.json：文件里的链接/time 优先保留，数据库状态兜底；status+state 双写兼容插件与 hub
+  const merged = {};
+  for (const t of tasks) {
+    const f = fileP[t.platform] || {};
+    const cn = STATE_CN[t.state] || t.state;
+    merged[t.platform] = {
+      name: NAMES[t.platform] || t.platform,
+      status: cn, state: cn,
+      url: f.url || t.url || '',
+      ...(f.time || t.time ? { time: f.time || t.time } : {}),
+      ...(f.note || f.detail || t.detail ? { note: f.note || f.detail || t.detail } : {}),
+    };
+  }
+  try { fs.writeFileSync(path.join(ep.dir, '发布记录.json'), JSON.stringify({ updatedAt: new Date().toISOString(), platforms: merged }, null, 2) + '\n'); } catch (e) { console.error('发布记录没写进 NAS：' + e.message); }
   try {
     const md = pj.source && path.join(os.homedir(), 'doc', pj.source);
     if (md && fs.existsSync(md)) {
@@ -366,6 +417,21 @@ async function daemon() {
         }
         const waiting = tasks.filter(t => t.state === 'awaiting_user');
         const unsettled = tasks.filter(t => t.state === 'scheduled' || (t.state === 'published' && !t.url && t.platform !== 'channels'));
+        // 插件回填只写磁盘上的 发布记录.json、不写数据库：若文件里已定案但任务还是 planned，
+        // 普通 sync 不会被 waiting/unsettled 触发，这里单独检测并同步（全定案时 sync 完全离线、不启 Chrome）
+        if (every(`recSync:${ep.id}`, 10 * MIN)) {
+          let recP = {};
+          try { recP = JSON.parse(fs.readFileSync(path.join(ep.dir, '发布记录.json'), 'utf8')).platforms || {}; } catch { /* 无文件 */ }
+          const stale = tasks.filter(t => {
+            const v = recP[t.platform]; if (!v || t.state !== 'planned') return false;
+            const st = recStateOf(v);
+            return (st && REC_DONE.has(st)) || !!v.url;   // 已发布/定时/已填好，或带链接
+          });
+          if (stale.length) {
+            console.log(`发布记录已回填但库里还是计划中：${ep.name} · ${stale.map(t => t.platform).join(',')}，自动同步`);
+            await sync(ep, stale.map(t => t.platform), true).catch(e => console.error('发布记录同步出错：' + e.message));
+          }
+        }
         if (waiting.length && every(`remind:${ep.id}`, 20 * MIN)) {
           const changed = await sync(ep, waiting.map(t => t.platform), true).catch(() => false);
           const still = getTasks(ep.id).filter(t => t.state === 'awaiting_user');

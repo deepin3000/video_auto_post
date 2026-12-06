@@ -45,8 +45,16 @@ export const collectors = {
     return st && { views: num(st.views), likes: num(st.likes), comments: num(st.comments), favorites: num(st.favorites), shares: num(st.shares) };
   },
   async channels({ p }) {
+    // 视频号作品列表里显示的是 shortTitle（标题），不是正文首行——两者都要试，否则永远匹配不上
     const first = p.body.split('\n')[0].trim().slice(0, 30);
-    const n = await withTab('https://channels.weixin.qq.com/platform/post/list', (t) => evaluate(t, `(()=>{const R=document.querySelector('wujie-app')&&document.querySelector('wujie-app').shadowRoot;if(!R)return null;const c=[...R.querySelectorAll('.post-feed-item')].find(c=>c.innerText.trim().startsWith(${J(first)}));if(!c)return null;const o={};for(const d of c.querySelectorAll('.data-item')){const k=/eyes/.test(d.innerHTML)?'views':/outlined-like/.test(d.innerHTML)?'likes':/comment/.test(d.innerHTML)?'comments':/icon-share/.test(d.innerHTML)?'shares':/thumb/.test(d.innerHTML)?'recommend':'';if(k)o[k]=d.innerText.trim()}return o})()`), { wait: 14000 });
+    const title = (p.shortTitle || p.title || '').trim().slice(0, 30);
+    const keys = [title, first].filter(Boolean);
+    const n = await withTab('https://channels.weixin.qq.com/platform/post/list', (t) => evaluate(t, `(()=>{const R=document.querySelector('wujie-app')&&document.querySelector('wujie-app').shadowRoot;if(!R)return null;
+      const keys=${JSON.stringify(keys)};
+      const cards=[...R.querySelectorAll('.post-feed-item')];
+      let c=null;
+      for(const k of keys){c=cards.find(x=>x.innerText.trim().startsWith(k));if(c)break}
+      if(!c)return null;const o={};for(const d of c.querySelectorAll('.data-item')){const k=/eyes/.test(d.innerHTML)?'views':/outlined-like/.test(d.innerHTML)?'likes':/comment/.test(d.innerHTML)?'comments':/icon-share/.test(d.innerHTML)?'shares':/thumb/.test(d.innerHTML)?'recommend':'';if(k)o[k]=d.innerText.trim()}return o})()`), { wait: 14000 });
     return n && { views: num(n.views), likes: num(n.likes), comments: num(n.comments), shares: num(n.shares), extra: { 推荐: num(n.recommend) } };
   },
   async youtube({ url, p }) {

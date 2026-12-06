@@ -25,6 +25,10 @@ export async function launchChrome({ foreground = false } = {}) {
     fs.mkdirSync(PROFILE, { recursive: true });
     const args = [`--user-data-dir=${PROFILE}`, `--remote-debugging-port=${PORT}`, '--no-first-run', '--no-default-browser-check',
       '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--window-size=1500,1000'];
+    // 配了本地发布引擎时，把对应插件一并加载进专用 Chrome（侧边栏也能用）
+    // 注意：新版 Chrome 会忽略 --disable-extensions-except，只用 --load-extension 即可加载 unpacked 插件
+    const ext = config.plugin === 'local' && config.pluginDir;
+    if (ext) args.push(`--load-extension=${config.pluginDir}`);
     spawn(BIN, args, { detached: true, stdio: 'ignore' }).unref();
     for (let i = 0; i < 30; i++) { await sleep(500); try { await version(); break; } catch { if (i === 29) throw new Error('专用 Chrome 没启动起来'); } }
   }
